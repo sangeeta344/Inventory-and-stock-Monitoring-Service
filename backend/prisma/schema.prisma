@@ -1,0 +1,649 @@
+// Smart Supermarket Management System - Shared MySQL Prisma Schema
+// Shared by:
+//   1. Website 1: Store Management Website (store-website)
+//   2. Website 2: Owner Dashboard & AI Business Assistant (owner-website)
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "mysql"
+  url      = env("DATABASE_URL")
+}
+
+// =========================================================
+// Enums
+// =========================================================
+
+enum RoleName {
+  OWNER
+  ADMIN
+  STORE_MANAGER
+  CASHIER
+}
+
+enum BatchStatus {
+  ACTIVE
+  DEPLETED
+  EXPIRED
+  QUARANTINED
+}
+
+enum StockMovementType {
+  PURCHASE_RECEIPT
+  SALE
+  CUSTOMER_RETURN
+  DAMAGE_WASTAGE
+  EXPIRED_WASTAGE
+  SPOILED_WASTAGE
+  MANUAL_ADJUSTMENT
+}
+
+enum PaymentMethod {
+  CASH
+  CARD
+  UPI
+  DIGITAL
+}
+
+enum PaymentStatus {
+  PAID
+  PENDING
+  PARTIAL
+}
+
+enum PurchaseStatus {
+  ORDERED
+  PARTIALLY_RECEIVED
+  RECEIVED
+  CANCELLED
+}
+
+enum SaleStatus {
+  COMPLETED
+  CANCELLED
+  REFUNDED
+  PARTIALLY_REFUNDED
+}
+
+enum ReturnCondition {
+  RESELLABLE
+  DAMAGED
+  EXPIRED
+}
+
+enum WastageType {
+  DAMAGED
+  SPOILED
+  EXPIRED
+  OTHER
+}
+
+enum ExpenseCategory {
+  RENT
+  ELECTRICITY
+  SALARY
+  MAINTENANCE
+  SUPPLIES
+  OTHER
+}
+
+enum NotificationCategory {
+  LOW_STOCK
+  OUT_OF_STOCK
+  EXPIRY_WARNING
+  EXPIRED
+  PURCHASE
+  BILLING
+  SYSTEM
+}
+
+enum NotificationSeverity {
+  INFO
+  WARNING
+  CRITICAL
+}
+
+enum NotificationAudience {
+  ALL
+  STORE
+  OWNER
+}
+
+// =========================================================
+// 1. Roles & Users
+// =========================================================
+
+model Role {
+  id          Int      @id @default(autoincrement())
+  name        RoleName @unique
+  description String?  @db.VarChar(255)
+  permissions Json?
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  users User[]
+
+  @@map("roles")
+}
+
+model User {
+  id           Int       @id @default(autoincrement())
+  username     String    @unique @db.VarChar(50)
+  email        String    @unique @db.VarChar(100)
+  passwordHash String    @map("password_hash") @db.VarChar(255)
+  roleId       Int       @map("role_id")
+  fullName     String    @map("full_name") @db.VarChar(100)
+  phone        String?   @db.VarChar(20)
+  employeeCode String?   @unique @map("employee_code") @db.VarChar(30)
+  designation  String?   @db.VarChar(60)
+  salary       Decimal?  @db.Decimal(12, 2)
+  hireDate     DateTime? @map("hire_date") @db.Date
+  isActive     Boolean   @default(true) @map("is_active")
+  lastLoginAt  DateTime? @map("last_login_at")
+  createdAt    DateTime  @default(now()) @map("created_at")
+  updatedAt    DateTime  @updatedAt @map("updated_at")
+
+  role                     Role            @relation(fields: [roleId], references: [id])
+  cashierSales             Sale[]          @relation("SaleCashier")
+  discountApprovedSales    Sale[]          @relation("SaleDiscountApprover")
+  createdPurchases         Purchase[]      @relation("PurchaseCreatedBy")
+  receivedPurchases        Purchase[]      @relation("PurchaseReceivedBy")
+  processedReturns         Return[]        @relation("ReturnProcessedBy")
+  recordedWastages         Wastage[]       @relation("WastageRecordedBy")
+  stockMovements           StockMovement[]
+  expenses                 Expense[]
+  auditLogs                AuditLog[]
+  refreshTokens            RefreshToken[]
+  aiConversations          AiConversation[]
+
+  @@index([roleId], map: "idx_users_role")
+  @@index([isActive], map: "idx_users_active")
+  @@map("users")
+}
+
+// =========================================================
+// 2. Categories, Suppliers & Products
+// =========================================================
+
+model Category {
+  id          Int      @id @default(autoincrement())
+  name        String   @unique @db.VarChar(100)
+  description String?  @db.VarChar(255)
+  isActive    Boolean  @default(true) @map("is_active")
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  products Product[]
+
+  @@index([isActive], map: "idx_categories_active")
+  @@map("categories")
+}
+
+model Supplier {
+  id           Int      @id @default(autoincrement())
+  name         String   @db.VarChar(100)
+  companyName  String   @map("company_name") @db.VarChar(120)
+  phone        String   @db.VarChar(20)
+  email        String?  @db.VarChar(100)
+  address      String?  @db.Text
+  taxId        String?  @map("tax_id") @db.VarChar(50)
+  paymentTerms String?  @map("payment_terms") @db.VarChar(120)
+  notes        String?  @db.Text
+  isActive     Boolean  @default(true) @map("is_active")
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+
+  products  Product[]
+  batches   ProductBatch[]
+  purchases Purchase[]
+
+  @@index([companyName], map: "idx_suppliers_company")
+  @@index([isActive], map: "idx_suppliers_active")
+  @@map("suppliers")
+}
+
+model Product {
+  id                Int      @id @default(autoincrement())
+  productCode       String   @unique @map("product_code") @db.VarChar(30)
+  name              String   @db.VarChar(150)
+  barcode           String   @unique @db.VarChar(64)
+  categoryId        Int      @map("category_id")
+  supplierId        Int?     @map("supplier_id")
+  brand             String?  @db.VarChar(80)
+  purchasePrice     Decimal  @default(0.00) @map("purchase_price") @db.Decimal(12, 2)
+  sellingPrice      Decimal  @map("selling_price") @db.Decimal(12, 2)
+  availableQuantity Int      @default(0) @map("available_quantity")
+  minStockQuantity  Int      @default(5) @map("min_stock_quantity")
+  unitOfMeasure     String   @default("pcs") @map("unit_of_measure") @db.VarChar(20)
+  taxRate           Decimal? @map("tax_rate") @db.Decimal(5, 2)
+  imageUrl          String?  @map("image_url") @db.VarChar(255)
+  description       String?  @db.Text
+  isActive          Boolean  @default(true) @map("is_active")
+  createdAt         DateTime @default(now()) @map("created_at")
+  updatedAt         DateTime @updatedAt @map("updated_at")
+
+  category       Category        @relation(fields: [categoryId], references: [id])
+  supplier       Supplier?       @relation(fields: [supplierId], references: [id], onDelete: SetNull)
+  batches        ProductBatch[]
+  stockMovements StockMovement[]
+  purchaseItems  PurchaseItem[]
+  saleItems      SaleItem[]
+  returnItems    ReturnItem[]
+  wastages       Wastage[]
+  notifications  Notification[]
+
+  @@index([name], map: "idx_products_name")
+  @@index([categoryId], map: "idx_products_category")
+  @@index([supplierId], map: "idx_products_supplier")
+  @@index([availableQuantity], map: "idx_products_stock")
+  @@index([isActive], map: "idx_products_active")
+  @@map("products")
+}
+
+// =========================================================
+// 3. Product Batches (FEFO) & Stock Movements
+// =========================================================
+
+model ProductBatch {
+  id                Int         @id @default(autoincrement())
+  batchNumber       String      @map("batch_number") @db.VarChar(60)
+  productId         Int         @map("product_id")
+  supplierId        Int?        @map("supplier_id")
+  purchaseItemId    Int?        @map("purchase_item_id")
+  quantityReceived  Int         @map("quantity_received")
+  quantityRemaining Int         @map("quantity_remaining")
+  unitCost          Decimal     @map("unit_cost") @db.Decimal(12, 2)
+  purchaseDate      DateTime    @map("purchase_date") @db.Date
+  expiryDate        DateTime?   @map("expiry_date") @db.Date
+  status            BatchStatus @default(ACTIVE)
+  createdAt         DateTime    @default(now()) @map("created_at")
+  updatedAt         DateTime    @updatedAt @map("updated_at")
+
+  product        Product         @relation(fields: [productId], references: [id], onDelete: Cascade)
+  supplier       Supplier?       @relation(fields: [supplierId], references: [id], onDelete: SetNull)
+  purchaseItem   PurchaseItem?   @relation(fields: [purchaseItemId], references: [id], onDelete: SetNull)
+  saleItems      SaleItem[]
+  stockMovements StockMovement[]
+  wastages       Wastage[]
+  notifications  Notification[]
+
+  @@unique([productId, batchNumber], map: "uq_product_batch_number")
+  @@index([productId, status, expiryDate], map: "idx_batches_fefo")
+  @@index([expiryDate], map: "idx_batches_expiry")
+  @@index([quantityRemaining], map: "idx_batches_remaining")
+  @@map("product_batches")
+}
+
+model StockMovement {
+  id             Int               @id @default(autoincrement())
+  productId      Int               @map("product_id")
+  batchId        Int?              @map("batch_id")
+  movementType   StockMovementType @map("movement_type")
+  referenceType  String?           @map("reference_type") @db.VarChar(30)
+  referenceId    String?           @map("reference_id") @db.VarChar(60)
+  quantityChange Int               @map("quantity_change")
+  quantityAfter  Int               @map("quantity_after")
+  notes          String?           @db.Text
+  createdById    Int?              @map("created_by_id")
+  createdAt      DateTime          @default(now()) @map("created_at")
+
+  product   Product       @relation(fields: [productId], references: [id], onDelete: Cascade)
+  batch     ProductBatch? @relation(fields: [batchId], references: [id], onDelete: SetNull)
+  createdBy User?         @relation(fields: [createdById], references: [id], onDelete: SetNull)
+
+  @@index([productId, createdAt], map: "idx_movements_product_date")
+  @@index([movementType], map: "idx_movements_type")
+  @@index([createdAt], map: "idx_movements_created")
+  @@map("stock_movements")
+}
+
+// =========================================================
+// 4. Purchases & Purchase Items
+// =========================================================
+
+model Purchase {
+  id                    Int            @id @default(autoincrement())
+  purchaseNumber        String         @unique @map("purchase_number") @db.VarChar(50)
+  supplierId            Int            @map("supplier_id")
+  supplierInvoiceNumber String?        @map("supplier_invoice_number") @db.VarChar(60)
+  purchaseDate          DateTime       @map("purchase_date") @db.Date
+  receivedDate          DateTime?      @map("received_date")
+  totalAmount           Decimal        @default(0.00) @map("total_amount") @db.Decimal(12, 2)
+  paymentStatus         PaymentStatus  @default(PAID) @map("payment_status")
+  status                PurchaseStatus @default(ORDERED)
+  notes                 String?        @db.Text
+  createdById           Int            @map("created_by_id")
+  receivedById          Int?           @map("received_by_id")
+  createdAt             DateTime       @default(now()) @map("created_at")
+  updatedAt             DateTime       @updatedAt @map("updated_at")
+
+  supplier   Supplier       @relation(fields: [supplierId], references: [id])
+  createdBy  User           @relation("PurchaseCreatedBy", fields: [createdById], references: [id])
+  receivedBy User?          @relation("PurchaseReceivedBy", fields: [receivedById], references: [id], onDelete: SetNull)
+  items      PurchaseItem[]
+
+  @@index([supplierId], map: "idx_purchases_supplier")
+  @@index([purchaseDate], map: "idx_purchases_date")
+  @@index([status], map: "idx_purchases_status")
+  @@map("purchases")
+}
+
+model PurchaseItem {
+  id               Int       @id @default(autoincrement())
+  purchaseId       Int       @map("purchase_id")
+  productId        Int       @map("product_id")
+  batchNumber      String    @map("batch_number") @db.VarChar(60)
+  expiryDate       DateTime? @map("expiry_date") @db.Date
+  quantity         Int
+  receivedQuantity Int       @default(0) @map("received_quantity")
+  unitPrice        Decimal   @map("unit_price") @db.Decimal(12, 2)
+  subtotal         Decimal   @db.Decimal(12, 2)
+
+  purchase Purchase       @relation(fields: [purchaseId], references: [id], onDelete: Cascade)
+  product  Product        @relation(fields: [productId], references: [id])
+  batches  ProductBatch[]
+
+  @@index([purchaseId], map: "idx_pitems_purchase")
+  @@index([productId], map: "idx_pitems_product")
+  @@map("purchase_items")
+}
+
+// =========================================================
+// 5. Sales, Sale Items, Returns & Wastage
+// =========================================================
+
+model Sale {
+  id                   Int           @id @default(autoincrement())
+  invoiceNumber        String        @unique @map("invoice_number") @db.VarChar(50)
+  transactionDate      DateTime      @default(now()) @map("transaction_date")
+  cashierId            Int           @map("cashier_id")
+  customerName         String        @default("Walk-in Customer") @map("customer_name") @db.VarChar(100)
+  customerPhone        String?       @map("customer_phone") @db.VarChar(20)
+  subtotal             Decimal       @db.Decimal(12, 2)
+  discountAmount       Decimal       @default(0.00) @map("discount_amount") @db.Decimal(12, 2)
+  discountPercent      Decimal       @default(0.00) @map("discount_percent") @db.Decimal(5, 2)
+  discountApprovedById Int?          @map("discount_approved_by_id")
+  taxRate              Decimal       @default(0.00) @map("tax_rate") @db.Decimal(5, 2)
+  taxAmount            Decimal       @default(0.00) @map("tax_amount") @db.Decimal(12, 2)
+  finalAmount          Decimal       @map("final_amount") @db.Decimal(12, 2)
+  amountPaid           Decimal       @default(0.00) @map("amount_paid") @db.Decimal(12, 2)
+  changeAmount         Decimal       @default(0.00) @map("change_amount") @db.Decimal(12, 2)
+  paymentMethod        PaymentMethod @default(CASH) @map("payment_method")
+  paymentStatus        SaleStatus    @default(COMPLETED) @map("payment_status")
+  notes                String?       @db.Text
+  createdAt            DateTime      @default(now()) @map("created_at")
+  updatedAt            DateTime      @updatedAt @map("updated_at")
+
+  cashier            User       @relation("SaleCashier", fields: [cashierId], references: [id])
+  discountApprovedBy User?      @relation("SaleDiscountApprover", fields: [discountApprovedById], references: [id], onDelete: SetNull)
+  items              SaleItem[]
+  payments           Payment[]
+  returns            Return[]
+
+  @@index([transactionDate], map: "idx_sales_date")
+  @@index([cashierId], map: "idx_sales_cashier")
+  @@index([paymentStatus], map: "idx_sales_status")
+  @@map("sales")
+}
+
+model SaleItem {
+  id        Int     @id @default(autoincrement())
+  saleId    Int     @map("sale_id")
+  productId Int     @map("product_id")
+  batchId   Int?    @map("batch_id")
+  quantity  Int
+  unitPrice Decimal @map("unit_price") @db.Decimal(12, 2)
+  unitCost  Decimal @map("unit_cost") @db.Decimal(12, 2)
+  taxAmount Decimal @default(0.00) @map("tax_amount") @db.Decimal(12, 2)
+  subtotal  Decimal @db.Decimal(12, 2)
+
+  sale        Sale          @relation(fields: [saleId], references: [id], onDelete: Cascade)
+  product     Product       @relation(fields: [productId], references: [id])
+  batch       ProductBatch? @relation(fields: [batchId], references: [id], onDelete: SetNull)
+  returnItems ReturnItem[]
+
+  @@index([saleId], map: "idx_sitems_sale")
+  @@index([productId], map: "idx_sitems_product")
+  @@index([batchId], map: "idx_sitems_batch")
+  @@map("sale_items")
+}
+
+model Return {
+  id                Int           @id @default(autoincrement())
+  returnNumber      String        @unique @map("return_number") @db.VarChar(50)
+  saleId            Int           @map("sale_id")
+  processedById     Int           @map("processed_by_id")
+  returnDate        DateTime      @default(now()) @map("return_date")
+  totalRefundAmount Decimal       @map("total_refund_amount") @db.Decimal(12, 2)
+  refundMethod      PaymentMethod @default(CASH) @map("refund_method")
+  notes             String?       @db.Text
+  createdAt         DateTime      @default(now()) @map("created_at")
+
+  sale        Sale         @relation(fields: [saleId], references: [id])
+  processedBy User         @relation("ReturnProcessedBy", fields: [processedById], references: [id])
+  items       ReturnItem[]
+
+  @@index([saleId], map: "idx_returns_sale")
+  @@index([returnDate], map: "idx_returns_date")
+  @@map("returns")
+}
+
+model ReturnItem {
+  id           Int             @id @default(autoincrement())
+  returnId     Int             @map("return_id")
+  saleItemId   Int             @map("sale_item_id")
+  productId    Int             @map("product_id")
+  quantity     Int
+  refundAmount Decimal         @map("refund_amount") @db.Decimal(12, 2)
+  condition    ReturnCondition @default(RESELLABLE)
+  reason       String?         @db.VarChar(255)
+
+  returnRecord Return   @relation(fields: [returnId], references: [id], onDelete: Cascade)
+  saleItem     SaleItem @relation(fields: [saleItemId], references: [id])
+  product      Product  @relation(fields: [productId], references: [id])
+
+  @@index([returnId], map: "idx_ritems_return")
+  @@index([saleItemId], map: "idx_ritems_sale_item")
+  @@map("return_items")
+}
+
+model Wastage {
+  id            Int         @id @default(autoincrement())
+  wastageNumber String      @unique @map("wastage_number") @db.VarChar(50)
+  productId     Int         @map("product_id")
+  batchId       Int?        @map("batch_id")
+  quantity      Int
+  unitCost      Decimal     @map("unit_cost") @db.Decimal(12, 2)
+  totalLoss     Decimal     @map("total_loss") @db.Decimal(12, 2)
+  wastageType   WastageType @map("wastage_type")
+  reason        String      @db.VarChar(255)
+  source        String      @default("MANUAL") @db.VarChar(30)
+  recordedById  Int         @map("recorded_by_id")
+  wastageDate   DateTime    @default(now()) @map("wastage_date")
+  createdAt     DateTime    @default(now()) @map("created_at")
+
+  product    Product       @relation(fields: [productId], references: [id])
+  batch      ProductBatch? @relation(fields: [batchId], references: [id], onDelete: SetNull)
+  recordedBy User          @relation("WastageRecordedBy", fields: [recordedById], references: [id])
+
+  @@index([productId], map: "idx_wastage_product")
+  @@index([wastageType], map: "idx_wastage_type")
+  @@index([wastageDate], map: "idx_wastage_date")
+  @@map("wastage")
+}
+
+// =========================================================
+// 6. Operating Expenses (Shared for Owner Website P&L)
+// =========================================================
+
+model Expense {
+  id          Int             @id @default(autoincrement())
+  title       String          @db.VarChar(120)
+  category    ExpenseCategory
+  amount      Decimal         @db.Decimal(12, 2)
+  expenseDate DateTime        @map("expense_date") @db.Date
+  notes       String?         @db.Text
+  createdById Int             @map("created_by_id")
+  createdAt   DateTime        @default(now()) @map("created_at")
+
+  createdBy User @relation(fields: [createdById], references: [id])
+
+  @@index([expenseDate], map: "idx_expenses_date")
+  @@index([category], map: "idx_expenses_category")
+  @@map("expenses")
+}
+
+// =========================================================
+// 7. Notifications, Store Settings & Audit Logs
+// =========================================================
+
+model Notification {
+  id         Int                  @id @default(autoincrement())
+  category   NotificationCategory
+  severity   NotificationSeverity @default(WARNING)
+  title      String               @db.VarChar(150)
+  message    String               @db.Text
+  dedupKey   String?              @map("dedup_key") @db.VarChar(120)
+  targetRole RoleName?            @map("target_role")
+  audience   NotificationAudience @default(ALL)
+  productId  Int?                 @map("product_id")
+  batchId    Int?                 @map("batch_id")
+  isRead     Boolean              @default(false) @map("is_read")
+  isResolved Boolean              @default(false) @map("is_resolved")
+  readAt     DateTime?            @map("read_at")
+  resolvedAt DateTime?            @map("resolved_at")
+  createdAt  DateTime             @default(now()) @map("created_at")
+
+  product Product?      @relation(fields: [productId], references: [id], onDelete: Cascade)
+  batch   ProductBatch? @relation(fields: [batchId], references: [id], onDelete: Cascade)
+
+  @@index([isRead, createdAt], map: "idx_notifications_read")
+  @@index([category], map: "idx_notifications_category")
+  @@index([dedupKey, isResolved], map: "idx_notifications_dedup")
+  @@index([audience], map: "idx_notifications_audience")
+  @@map("notifications")
+}
+
+model StoreSetting {
+  id                    Int      @id @default(1)
+  storeName             String   @default("Smart Supermarket & HyperMart") @map("store_name") @db.VarChar(120)
+  storeAddress          String?  @map("store_address") @db.VarChar(255)
+  storePhone            String?  @map("store_phone") @db.VarChar(30)
+  storeEmail            String?  @map("store_email") @db.VarChar(100)
+  taxNumber             String?  @map("tax_number") @db.VarChar(60)
+  currencySymbol        String   @default("$") @map("currency_symbol") @db.VarChar(8)
+  defaultTaxRate        Decimal  @default(5.00) @map("default_tax_rate") @db.Decimal(5, 2)
+  cashierMaxDiscountPct Decimal  @default(5.00) @map("cashier_max_discount_pct") @db.Decimal(5, 2)
+  managerMaxDiscountPct Decimal  @default(25.00) @map("manager_max_discount_pct") @db.Decimal(5, 2)
+  expiryAlertDays       Json     @map("expiry_alert_days")
+  updatedAt             DateTime @updatedAt @map("updated_at")
+
+  @@map("store_settings")
+}
+
+model AuditLog {
+  id        Int      @id @default(autoincrement())
+  userId    Int      @map("user_id")
+  action    String   @db.VarChar(100)
+  module    String   @db.VarChar(60)
+  details   String?  @db.Text
+  ipAddress String?  @map("ip_address") @db.VarChar(50)
+  createdAt DateTime @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([module], map: "idx_audit_module")
+  @@index([createdAt], map: "idx_audit_created")
+  @@map("audit_logs")
+}
+
+// =========================================================
+// 8. Payments, Refresh Tokens, AI History & Background Jobs
+// =========================================================
+
+model Payment {
+  id            Int           @id @default(autoincrement())
+  saleId        Int           @map("sale_id")
+  method        PaymentMethod
+  amount        Decimal       @db.Decimal(12, 2)
+  referenceCode String?       @map("reference_code") @db.VarChar(80)
+  status        PaymentStatus @default(PAID)
+  paidAt        DateTime      @default(now()) @map("paid_at")
+
+  sale Sale @relation(fields: [saleId], references: [id], onDelete: Cascade)
+
+  @@index([saleId], map: "idx_payments_sale")
+  @@index([method], map: "idx_payments_method")
+  @@map("payments")
+}
+
+model RefreshToken {
+  id        Int       @id @default(autoincrement())
+  userId    Int       @map("user_id")
+  tokenHash String    @unique @map("token_hash") @db.VarChar(128)
+  portal    String    @default("STORE") @db.VarChar(20)
+  ipAddress String?   @map("ip_address") @db.VarChar(50)
+  expiresAt DateTime  @map("expires_at")
+  revokedAt DateTime? @map("revoked_at")
+  createdAt DateTime  @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, revokedAt], map: "idx_rtokens_user")
+  @@index([expiresAt], map: "idx_rtokens_expires")
+  @@map("refresh_tokens")
+}
+
+model AiConversation {
+  id        Int      @id @default(autoincrement())
+  userId    Int      @map("user_id")
+  title     String   @default("Business Analysis") @db.VarChar(150)
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  user     User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  messages AiMessage[]
+
+  @@index([userId, updatedAt], map: "idx_aiconv_user")
+  @@map("ai_conversations")
+}
+
+model AiMessage {
+  id             Int      @id @default(autoincrement())
+  conversationId Int      @map("conversation_id")
+  role           String   @db.VarChar(20)
+  content        String   @db.Text
+  mode           String?  @db.VarChar(30)
+  model          String?  @db.VarChar(60)
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  conversation AiConversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+
+  @@index([conversationId, createdAt], map: "idx_aimsg_conv")
+  @@map("ai_messages")
+}
+
+model JobExecutionLog {
+  id          Int       @id @default(autoincrement())
+  jobName     String    @map("job_name") @db.VarChar(80)
+  status      String    @db.VarChar(20)
+  instanceId  String?   @map("instance_id") @db.VarChar(80)
+  summary     String?   @db.Text
+  errorDetail String?   @map("error_detail") @db.Text
+  startedAt   DateTime  @default(now()) @map("started_at")
+  finishedAt  DateTime? @map("finished_at")
+
+  @@index([jobName, startedAt], map: "idx_joblog_name_date")
+  @@map("job_execution_logs")
+}
+
+model JobLock {
+  jobName     String   @id @map("job_name") @db.VarChar(80)
+  lockedBy    String   @map("locked_by") @db.VarChar(80)
+  lockedUntil DateTime @map("locked_until")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  @@map("job_locks")
+}

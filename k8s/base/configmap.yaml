@@ -1,0 +1,15 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: supermarket-config
+  namespace: smart-supermarket
+data:
+  NODE_ENV: "production"
+  PORT: "5000"
+  JWT_EXPIRES_IN: "12h"
+  JWT_REFRESH_EXPIRES_DAYS: "7"
+  CORS_ORIGINS: "https://store.example.com,https://owner.example.com"
+  GEMINI_MODEL: "gemini-2.5-flash"
+  EXPIRY_SCAN_INTERVAL_MINUTES: "60"
+  ENABLE_SCHEDULER: "false"
+  MYSQL_DATABASE: "smart_supermarket"

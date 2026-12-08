@@ -1,17 +1,116 @@
 services:
-  web:
-    build:
-      context: .
-      dockerfile: Dockerfile
-    container_name: supermarket_web
+  mysql:
+    image: mysql:8.0
+    container_name: smart_supermarket_mysql
     restart: unless-stopped
+    environment:
+      MYSQL_DATABASE: ${MYSQL_DATABASE:-smart_supermarket}
+      MYSQL_USER: ${MYSQL_USER:-supermarket_user}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:-change_this_password}
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-change_this_root_password}
+    ports:
+      - "3306:3306"
+    volumes:
+      - mysql_data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h localhost -u root -p$$MYSQL_ROOT_PASSWORD"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    networks:
+      - supermarket_net
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: smart_supermarket_backend
+    restart: unless-stopped
+    depends_on:
+      mysql:
+        condition: service_healthy
+    environment:
+      PORT: 5000
+      NODE_ENV: ${NODE_ENV:-production}
+      DATABASE_URL: mysql://${MYSQL_USER:-supermarket_user}:${MYSQL_PASSWORD:-change_this_password}@mysql:3306/${MYSQL_DATABASE:-smart_supermarket}
+      JWT_SECRET: ${JWT_SECRET:-replace_with_secure_random_32_char_secret}
+      JWT_EXPIRES_IN: ${JWT_EXPIRES_IN:-12h}
+      CORS_ORIGINS: http://localhost:5173,http://localhost:5174
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-2.5-flash}
+      EXPIRY_SCAN_INTERVAL_MINUTES: ${EXPIRY_SCAN_INTERVAL_MINUTES:-60}
     ports:
       - "5000:5000"
-    env_file:
-      - .env
-    environment:
-      - USE_SQLITE=true
-      - DEBUG=false
-      - PYTHONUNBUFFERED=1
     volumes:
-      - ./supermarket.db:/app/supermarket.db
+      - backend_uploads:/app/uploads
+    networks:
+      - supermarket_net
+
+  store-website:
+    build:
+      context: .
+      dockerfile: store-website/Dockerfile
+      args:
+        VITE_API_URL: ${VITE_API_URL:-http://localhost:5000}
+        VITE_SOCKET_URL: ${VITE_SOCKET_URL:-http://localhost:5000}
+    container_name: smart_supermarket_store
+    restart: unless-stopped
+    depends_on:
+      - backend
+    ports:
+      - "5173:80"
+    networks:
+      - supermarket_net
+
+  owner-website:
+    build:
+      context: .
+      dockerfile: owner-website/Dockerfile
+      args:
+        VITE_API_URL: ${VITE_API_URL:-http://localhost:5000}
+        VITE_SOCKET_URL: ${VITE_SOCKET_URL:-http://localhost:5000}
+    container_name: smart_supermarket_owner
+    restart: unless-stopped
+    depends_on:
+      - backend
+    ports:
+      - "5174:80"
+    networks:
+      - supermarket_net
+
+  prometheus:
+    image: prom/prometheus:v2.55.1
+    container_name: smart_supermarket_prometheus
+    restart: unless-stopped
+    volumes:
+      - ./docker/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+    ports:
+      - "9090:9090"
+    networks:
+      - supermarket_net
+
+  grafana:
+    image: grafana/grafana:11.3.0
+    container_name: smart_supermarket_grafana
+    restart: unless-stopped
+    depends_on:
+      - prometheus
+    environment:
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:-admin}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-change_grafana_password}
+    volumes:
+      - ./docker/grafana-datasources.yml:/etc/grafana/provisioning/datasources/datasource.yml:ro
+      - grafana_data:/var/lib/grafana
+    ports:
+      - "3001:3000"
+    networks:
+      - supermarket_net
+
+volumes:
+  mysql_data:
+  backend_uploads:
+  grafana_data:
+
+networks:
+  supermarket_net:
+    driver: bridge

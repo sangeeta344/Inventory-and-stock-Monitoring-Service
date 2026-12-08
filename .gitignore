@@ -1,6 +1,19 @@
 # Environment variables & secrets (Protects your MySQL password)
 .env
 .env.local
+backend/.env
+store-website/.env
+owner-website/.env
+
+# Node.js / Vite
+node_modules/
+backend/node_modules/
+store-website/node_modules/
+store-website/dist/
+owner-website/node_modules/
+owner-website/dist/
+backend/uploads/*
+!backend/uploads/.gitkeep
 
 # Python bytecode & cache
 __pycache__/

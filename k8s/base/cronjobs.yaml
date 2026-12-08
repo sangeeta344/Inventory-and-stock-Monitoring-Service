@@ -1,0 +1,69 @@
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: expiry-and-stock-scan
+  namespace: smart-supermarket
+spec:
+  schedule: "0 * * * *"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      template:
+        spec:
+          restartPolicy: OnFailure
+          containers:
+            - name: alert-scanner
+              image: ghcr.io/example/smart-supermarket-backend:latest
+              command: ["node", "src/jobs/runOnce.js", "EXPIRY_AND_STOCK_SCAN"]
+              envFrom:
+                - configMapRef:
+                    name: supermarket-config
+                - secretRef:
+                    name: supermarket-secrets
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: mysql-backup-pvc
+  namespace: smart-supermarket
+spec:
+  accessModes: ["ReadWriteOnce"]
+  resources:
+    requests:
+      storage: 10Gi
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: mysql-daily-backup
+  namespace: smart-supermarket
+spec:
+  schedule: "0 2 * * *"
+  concurrencyPolicy: Forbid
+  jobTemplate:
+    spec:
+      template:
+        spec:
+          restartPolicy: OnFailure
+          containers:
+            - name: mysqldump
+              image: mysql:8.0
+              command:
+                - sh
+                - -c
+                - mysqldump -h mysql-0.mysql -u root -p"$MYSQL_ROOT_PASSWORD" --single-transaction smart_supermarket > /backups/backup_$(date +%Y%m%d_%H%M%S).sql
+              env:
+                - name: MYSQL_ROOT_PASSWORD
+                  valueFrom:
+                    secretKeyRef:
+                      name: supermarket-secrets
+                      key: MYSQL_ROOT_PASSWORD
+              volumeMounts:
+                - name: backup-storage
+                  mountPath: /backups
+          volumes:
+            - name: backup-storage
+              persistentVolumeClaim:
+                claimName: mysql-backup-pvc

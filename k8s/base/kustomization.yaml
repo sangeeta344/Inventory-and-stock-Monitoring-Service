@@ -1,0 +1,11 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: smart-supermarket
+resources:
+  - namespace.yaml
+  - configmap.yaml
+  - mysql-statefulset.yaml
+  - backend-deployment.yaml
+  - frontends-deployment.yaml
+  - cronjobs.yaml
+  - ingress.yaml

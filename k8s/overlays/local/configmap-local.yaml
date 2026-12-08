@@ -1,0 +1,8 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: supermarket-config
+  namespace: smart-supermarket
+data:
+  NODE_ENV: "development"
+  CORS_ORIGINS: "http://localhost:30073,http://localhost:30074,http://store.localtest.me,http://owner.localtest.me"

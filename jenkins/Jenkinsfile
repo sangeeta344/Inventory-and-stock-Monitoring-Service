@@ -1,0 +1,136 @@
+pipeline {
+  agent any
+
+  environment {
+    REGISTRY = 'ghcr.io/example'
+    IMAGE_TAG = "${env.GIT_COMMIT ? env.GIT_COMMIT.take(7) : env.BUILD_NUMBER}"
+    BACKEND_IMAGE = "${REGISTRY}/smart-supermarket-backend:${IMAGE_TAG}"
+    STORE_IMAGE   = "${REGISTRY}/smart-supermarket-store:${IMAGE_TAG}"
+    OWNER_IMAGE   = "${REGISTRY}/smart-supermarket-owner:${IMAGE_TAG}"
+    K8S_NAMESPACE = 'smart-supermarket'
+  }
+
+  options {
+    disableConcurrentBuilds()
+    timestamps()
+  }
+
+  stages {
+    stage('Checkout') {
+      steps {
+        checkout scm
+      }
+    }
+
+    stage('Install Dependencies') {
+      steps {
+        dir('backend') {
+          sh 'npm ci && npx prisma generate'
+        }
+        dir('store-website') {
+          sh 'npm ci'
+        }
+        dir('owner-website') {
+          sh 'npm ci'
+        }
+      }
+    }
+
+    stage('Validate & Test') {
+      parallel {
+        stage('Backend Lint, Prisma & Tests') {
+          steps {
+            dir('backend') {
+              sh 'node --check src/server.js && node --check src/app.js'
+              sh 'npx prisma validate'
+              sh 'npm test'
+            }
+          }
+        }
+        stage('Store Website Tests & Build') {
+          steps {
+            dir('store-website') {
+              sh 'npm test && npm run build'
+            }
+          }
+        }
+        stage('Owner Website Tests & Build') {
+          steps {
+            dir('owner-website') {
+              sh 'npm test && npm run build'
+            }
+          }
+        }
+      }
+    }
+
+    stage('Build Docker Images') {
+      steps {
+        sh "docker build -t ${BACKEND_IMAGE} ./backend"
+        sh "docker build -t ${STORE_IMAGE} -f store-website/Dockerfile ."
+        sh "docker build -t ${OWNER_IMAGE} -f owner-website/Dockerfile ."
+      }
+    }
+
+    stage('Vulnerability Scan') {
+      steps {
+        sh """
+          if command -v trivy >/dev/null 2>&1; then
+            trivy image --severity HIGH,CRITICAL --exit-code 0 ${BACKEND_IMAGE}
+            trivy image --severity HIGH,CRITICAL --exit-code 0 ${STORE_IMAGE}
+            trivy image --severity HIGH,CRITICAL --exit-code 0 ${OWNER_IMAGE}
+          else
+            echo "Trivy not installed on agent; skipping container scan."
+          fi
+        """
+      }
+    }
+
+    stage('Push Images to Registry') {
+      steps {
+        withCredentials([usernamePassword(credentialsId: 'container-registry-creds', usernameVariable: 'REG_USER', passwordVariable: 'REG_PASS')]) {
+          sh 'echo "$REG_PASS" | docker login ghcr.io -u "$REG_USER" --password-stdin'
+          sh "docker push ${BACKEND_IMAGE}"
+          sh "docker push ${STORE_IMAGE}"
+          sh "docker push ${OWNER_IMAGE}"
+        }
+      }
+    }
+
+    stage('Deploy to Staging (Local/Test K8s)') {
+      steps {
+        withCredentials([file(credentialsId: 'kubeconfig-staging', variable: 'KUBECONFIG')]) {
+          sh "kubectl apply -k k8s/overlays/local"
+          sh "kubectl -n ${K8S_NAMESPACE} set image deployment/supermarket-backend backend=${BACKEND_IMAGE}"
+          sh "kubectl -n ${K8S_NAMESPACE} set image deployment/store-website store-website=${STORE_IMAGE}"
+          sh "kubectl -n ${K8S_NAMESPACE} set image deployment/owner-website owner-website=${OWNER_IMAGE}"
+          sh "kubectl -n ${K8S_NAMESPACE} rollout status deployment/supermarket-backend --timeout=120s"
+        }
+      }
+    }
+
+    stage('Deploy to Production K8s') {
+      when {
+        branch 'main'
+      }
+      steps {
+        input message: 'Approve Production Kubernetes Deployment?'
+        withCredentials([file(credentialsId: 'kubeconfig-prod', variable: 'KUBECONFIG')]) {
+          sh "kubectl apply -k k8s/overlays/cloud"
+          sh "kubectl -n ${K8S_NAMESPACE} set image deployment/supermarket-backend backend=${BACKEND_IMAGE}"
+          sh "kubectl -n ${K8S_NAMESPACE} set image deployment/store-website store-website=${STORE_IMAGE}"
+          sh "kubectl -n ${K8S_NAMESPACE} set image deployment/owner-website owner-website=${OWNER_IMAGE}"
+          sh "kubectl -n ${K8S_NAMESPACE} rollout status deployment/supermarket-backend --timeout=180s"
+          sh "kubectl -n ${K8S_NAMESPACE} rollout status deployment/store-website --timeout=180s"
+          sh "kubectl -n ${K8S_NAMESPACE} rollout status deployment/owner-website --timeout=180s"
+        }
+      }
+    }
+  }
+
+  post {
+    failure {
+      echo 'Pipeline failed. If deployment progressed, run: kubectl -n smart-supermarket rollout undo deployment/supermarket-backend'
+    }
+  }
+}
