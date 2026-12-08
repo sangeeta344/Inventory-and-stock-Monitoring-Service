@@ -1,19 +1,7 @@
-# Environment variables & secrets (Protects your MySQL password)
+# Environment variables & secrets
 .env
-.env.local
-backend/.env
-store-website/.env
-owner-website/.env
-
-# Node.js / Vite
-node_modules/
-backend/node_modules/
-store-website/node_modules/
-store-website/dist/
-owner-website/node_modules/
-owner-website/dist/
-backend/uploads/*
-!backend/uploads/.gitkeep
+.env.*
+!.env.example
 
 # Python bytecode & cache
 __pycache__/
@@ -22,10 +10,11 @@ __pycache__/
 *.so
 .pytest_cache/
 
-# Local databases
+# Local databases and backups
 *.db
+*.sqlite
 *.sqlite3
-supermarket.db
+.backups/
 
 # Virtual environments
 venv/
@@ -45,7 +34,3 @@ ehthumbs.db
 Desktop.ini
 $RECYCLE.BIN/
 .DS_Store
-
-.env
-.env.*
-!.env.example
