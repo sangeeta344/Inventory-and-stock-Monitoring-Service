@@ -157,10 +157,10 @@
         </a>
     </div>
     <div class="col-xl-2 col-md-4 col-6">
-        <a href="{{ url_for('suppliers.index') }}" class="card-stat p-3 d-block text-decoration-none">
+        <a href="{{ url_for('procurement.supplier_payments_index') }}" class="card-stat p-3 d-block text-decoration-none">
             <span class="stat-label">Supplier Payments</span>
-            <h4 class="stat-val my-1 text-success">{{ payment_count }}</h4>
-            <small class="text-muted">Recorded payments</small>
+            <h4 class="stat-val my-1 text-success">${{ "%.2f"|format(payment_overview.total_paid) }}</h4>
+            <small class="text-muted">${{ "%.2f"|format(payment_overview.total_outstanding) }} outstanding · {{ payment_overview.payment_count }} records</small>
         </a>
     </div>
 </div>

@@ -1,5 +1,5 @@
 from datetime import date, datetime
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 
 from flask import Blueprint, flash, redirect, render_template, request, url_for, abort
 from flask_login import current_user, login_required
@@ -180,7 +180,7 @@ def purchase_order_new():
                 invoice_number=invoice_number,
                 purchase_date=order_date,
                 total_amount=0,
-                payment_status='PENDING',
+                payment_status='UNPAID',
                 status='ORDERED',
                 order_status='ORDERED',
                 stock_requirement_id=requirement_id,
@@ -483,6 +483,28 @@ def receiving_report_correct(id):
     return redirect(url_for('procurement.receiving_report_view', id=id))
 
 
+@procurement_bp.route('/supplier-payments')
+@login_required
+@role_required('OWNER')
+def supplier_payments_index():
+    overview = ProcurementService.supplier_payment_overview()
+    return render_template('procurement/payments/index.html', overview=overview)
+
+
+@procurement_bp.route('/supplier-payments/new', methods=['GET', 'POST'])
+@login_required
+@role_required('OWNER')
+def supplier_payment_new():
+    if request.method == 'POST':
+        supplier_id = request.form.get('supplier_id', type=int)
+        if not supplier_id or not Supplier.query.get(supplier_id):
+            flash('Select a valid supplier.', 'danger')
+            return redirect(url_for('procurement.supplier_payment_new'))
+        return redirect(url_for('procurement.supplier_payments', supplier_id=supplier_id))
+    suppliers = Supplier.query.filter_by(is_active=True).order_by(Supplier.company_name.asc()).all()
+    return render_template('procurement/payments/select_supplier.html', suppliers=suppliers)
+
+
 @procurement_bp.route('/suppliers/<int:supplier_id>/payments', methods=['GET', 'POST'])
 @login_required
 @role_required('OWNER')
@@ -491,51 +513,119 @@ def supplier_payments(supplier_id):
     if request.method == 'POST':
         purchase_id = request.form.get('purchase_id', type=int)
         invoice_id = request.form.get('supplier_invoice_id', type=int)
-        amount = request.form.get('amount', type=float)
-        if amount is None or amount <= 0:
-            flash('Payment amount must be greater than zero.', 'danger')
+        amount_value = request.form.get('amount', '').strip()
+        if bool(purchase_id) == bool(invoice_id):
+            flash('Select exactly one purchase order or supplier invoice.', 'danger')
             return redirect(url_for('procurement.supplier_payments', supplier_id=supplier_id))
         try:
+            amount = Decimal(amount_value)
+            if not amount.is_finite() or amount <= 0:
+                raise ValueError('Payment amount must be greater than zero.')
+            if amount != amount.quantize(Decimal('0.01')):
+                raise ValueError('Payment amount cannot have more than two decimal places.')
             target_purchase = Purchase.query.get(purchase_id) if purchase_id else None
             target_invoice = SupplierInvoice.query.get(invoice_id) if invoice_id else None
+            if purchase_id and not target_purchase:
+                raise ValueError('Purchase order not found.')
+            if invoice_id and not target_invoice:
+                raise ValueError('Supplier invoice not found.')
             if target_purchase and target_purchase.supplier_id != supplier.id:
                 raise ValueError('Purchase belongs to another supplier.')
             if target_invoice and target_invoice.supplier_id != supplier.id:
                 raise ValueError('Invoice belongs to another supplier.')
-            payable = Decimal(str(target_invoice.total_amount)) if target_invoice else (Decimal(str(target_purchase.total_amount)) if target_purchase else Decimal('0'))
-            existing_query = SupplierPayment.query.filter_by(supplier_id=supplier.id)
+            if target_invoice and target_invoice.purchase and target_invoice.purchase.supplier_id != supplier.id:
+                raise ValueError('Invoice purchase order belongs to another supplier.')
+
+            target_purchase = target_purchase or (target_invoice.purchase if target_invoice else None)
             if target_invoice:
-                existing_query = existing_query.filter_by(supplier_invoice_id=target_invoice.id)
-            elif target_purchase:
-                existing_query = existing_query.filter_by(purchase_id=target_purchase.id)
-            paid = sum((Decimal(str(p.amount)) for p in existing_query.all()), Decimal('0'))
-            if Decimal(str(amount)) > payable - paid:
-                raise ValueError('Payment exceeds outstanding balance.')
+                payable = Decimal(str(target_invoice.total_amount))
+                invoice_paid = sum(
+                    (Decimal(str(p.amount)) for p in SupplierPayment.query.filter_by(
+                        supplier_invoice_id=target_invoice.id
+                    ).all()),
+                    Decimal('0')
+                )
+                if amount > payable - invoice_paid:
+                    raise ValueError('Payment exceeds the invoice outstanding balance.')
+            if target_purchase:
+                purchase_paid = ProcurementService.refresh_purchase_payment_status(target_purchase)
+                if amount > Decimal(str(target_purchase.total_amount)) - purchase_paid:
+                    raise ValueError('Payment exceeds the purchase order outstanding balance.')
+            elif not target_invoice:
+                raise ValueError('A purchase order or supplier invoice is required.')
+
+            payment_date = request.form.get('payment_date', '').strip()
+            payment_method = request.form.get('payment_method', 'BANK').strip().upper()
+            if payment_method not in {'BANK', 'CASH', 'CARD', 'CHEQUE', 'DIGITAL'}:
+                raise ValueError('Select a valid payment method.')
+            reference_number = request.form.get('reference_number', '').strip() or None
+            if reference_number and SupplierPayment.query.filter_by(
+                supplier_id=supplier.id,
+                reference_number=reference_number
+            ).first():
+                raise ValueError('This transaction reference has already been recorded for the supplier.')
+            try:
+                parsed_payment_date = date.fromisoformat(payment_date) if payment_date else date.today()
+            except ValueError:
+                raise ValueError('Enter a valid payment date.')
+
             payment = SupplierPayment(
                 payment_number=ProcurementService.next_number('PAY', SupplierPayment, 'payment_number'),
                 supplier_id=supplier.id,
-                purchase_id=purchase_id,
-                supplier_invoice_id=invoice_id,
+                purchase_id=target_purchase.id if target_purchase else None,
+                supplier_invoice_id=target_invoice.id if target_invoice else None,
                 amount=amount,
-                payment_date=date.fromisoformat(request.form.get('payment_date', '').strip()) if request.form.get('payment_date', '').strip() else date.today(),
-                payment_method=request.form.get('payment_method', 'BANK').strip().upper(),
-                reference_number=request.form.get('reference_number', '').strip() or None,
+                payment_date=parsed_payment_date,
+                payment_method=payment_method,
+                reference_number=reference_number,
                 recorded_by=current_user.id,
                 notes=request.form.get('notes', '').strip() or None
             )
             db.session.add(payment)
+            db.session.flush()
+            if target_purchase:
+                ProcurementService.refresh_purchase_payment_status(target_purchase)
+            if target_invoice:
+                ProcurementService.refresh_invoice_payment_status(target_invoice)
             ProcurementService.log(current_user.id, 'RECORD_SUPPLIER_PAYMENT', 'PROCUREMENT', f"Recorded payment {payment.payment_number} for supplier {supplier.company_name}")
             db.session.commit()
             flash('Supplier payment recorded.', 'success')
-        except Exception as exc:
+        except (InvalidOperation, ValueError) as exc:
             db.session.rollback()
             flash(str(exc), 'danger')
+        except Exception as exc:
+            db.session.rollback()
+            flash(f'Could not record supplier payment: {exc}', 'danger')
         return redirect(url_for('procurement.supplier_payments', supplier_id=supplier_id))
 
     purchases = Purchase.query.filter_by(supplier_id=supplier.id).order_by(Purchase.purchase_date.desc()).all()
     payments = SupplierPayment.query.filter_by(supplier_id=supplier.id).order_by(SupplierPayment.payment_date.desc()).all()
     invoices = SupplierInvoice.query.filter_by(supplier_id=supplier.id).order_by(SupplierInvoice.invoice_date.desc()).all()
-    return render_template('procurement/payments/index.html', supplier=supplier, purchases=purchases, payments=payments, invoices=invoices)
+    overview = ProcurementService.supplier_payment_overview()
+    purchase_balances = {
+        row['purchase'].id: row for row in overview['purchases']
+        if row['purchase'].supplier_id == supplier.id
+    }
+    supplier_purchase_rows = list(purchase_balances.values())
+    supplier_invoice_rows = [
+        row for row in overview['standalone_invoices']
+        if row['invoice'].supplier_id == supplier.id
+    ]
+    return render_template(
+        'procurement/payments/supplier.html',
+        supplier=supplier,
+        purchases=purchases,
+        payments=payments,
+        invoices=invoices,
+        purchase_balances=purchase_balances,
+        selected_purchase_id=request.args.get('purchase_id', type=int),
+        selected_invoice_id=request.args.get('supplier_invoice_id', type=int),
+        today=date.today().isoformat(),
+        supplier_total_payable=sum((row['payable'] for row in supplier_purchase_rows + supplier_invoice_rows), Decimal('0')),
+        supplier_total_paid=sum((row['paid'] for row in supplier_purchase_rows + supplier_invoice_rows), Decimal('0')),
+        supplier_total_outstanding=sum((row['outstanding'] for row in supplier_purchase_rows + supplier_invoice_rows), Decimal('0')),
+        standalone_invoice_rows=supplier_invoice_rows
+    )
 
 
 @procurement_bp.route('/supplier-invoices/new', methods=['GET', 'POST'])
@@ -566,7 +656,7 @@ def supplier_invoice_new():
                 invoice_date=date.fromisoformat(invoice_date) if invoice_date else date.today(),
                 due_date=date.fromisoformat(due_date) if due_date else None,
                 total_amount=total_amount,
-                status='PENDING',
+                status='UNPAID',
                 created_by=current_user.id
             )
             db.session.add(invoice)

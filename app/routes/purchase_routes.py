@@ -29,7 +29,6 @@ def new_purchase():
         supplier_id = request.form.get('supplier_id', type=int)
         invoice_number = request.form.get('invoice_number', '').strip()
         purchase_date_str = request.form.get('purchase_date', '').strip()
-        payment_status = request.form.get('payment_status', 'PAID')
         notes = request.form.get('notes', '').strip()
 
         # Line items
@@ -66,7 +65,7 @@ def new_purchase():
                 supplier_id=supplier.id,
                 invoice_number=invoice_number,
                 purchase_date=purchase_date,
-                payment_status=payment_status,
+                payment_status='UNPAID',
                 status='PENDING_APPROVAL',
                 notes=notes,
                 created_by=current_user.id,

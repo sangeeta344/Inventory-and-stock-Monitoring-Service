@@ -5,7 +5,7 @@ from app import create_app
 from app.models import (
     db, User, Category, Product, InventoryBatch, Supplier, Purchase, PurchaseItem,
     StockRequirement, StockRequirementItem, GoodsReceivingReport, GoodsReceivingItem,
-    SupplierPayment
+    SupplierInvoice, SupplierPayment, Expense
 )
 
 class RouteAccessTestCase(unittest.TestCase):
@@ -327,29 +327,135 @@ class RouteAccessTestCase(unittest.TestCase):
         db.session.commit()
 
         self.login_as('cashier_user')
+        self.assertEqual(self.client.get('/supplier-payments').status_code, 403)
+        self.assertEqual(self.client.get('/supplier-payments/new').status_code, 403)
         res = self.client.post(f'/suppliers/{supplier.id}/payments', data={'purchase_id': purchase.id, 'amount': '400'})
         self.assertEqual(res.status_code, 403)
 
         self.logout()
         self.login_as('owner_user')
-        self.client.post(f'/suppliers/{supplier.id}/payments', data={
+        self.assertEqual(self.client.get('/supplier-payments').status_code, 200)
+        self.assertEqual(self.client.get('/supplier-payments/new').status_code, 200)
+        stock_before = Product.query.get(self.prod_id).current_stock
+        invalid = self.client.post(f'/suppliers/{supplier.id}/payments', data={
+            'amount': '10',
+            'payment_method': 'BANK'
+        }, follow_redirects=True)
+        self.assertIn(b'Select exactly one purchase order or supplier invoice.', invalid.data)
+        self.assertEqual(SupplierPayment.query.count(), 0)
+        invalid_precision = self.client.post(f'/suppliers/{supplier.id}/payments', data={
+            'purchase_id': str(purchase.id),
+            'amount': '1.001',
+            'payment_method': 'BANK'
+        }, follow_redirects=True)
+        self.assertIn(b'cannot have more than two decimal places', invalid_precision.data)
+        self.assertEqual(SupplierPayment.query.count(), 0)
+
+        partial = self.client.post(f'/suppliers/{supplier.id}/payments', data={
             'purchase_id': str(purchase.id),
             'payment_date': date.today().isoformat(),
             'amount': '400',
             'payment_method': 'BANK',
             'reference_number': 'PAY-400'
         }, follow_redirects=True)
-        self.client.post(f'/suppliers/{supplier.id}/payments', data={
+        self.assertEqual(partial.status_code, 200)
+        db.session.refresh(purchase)
+        self.assertEqual(purchase.payment_status, 'PARTIALLY PAID')
+        duplicate = self.client.post(f'/suppliers/{supplier.id}/payments', data={
+            'purchase_id': str(purchase.id),
+            'amount': '100',
+            'payment_method': 'BANK',
+            'reference_number': 'PAY-400'
+        }, follow_redirects=True)
+        self.assertIn(b'already been recorded', duplicate.data)
+        self.assertEqual(SupplierPayment.query.filter_by(purchase_id=purchase.id).count(), 1)
+
+        full = self.client.post(f'/suppliers/{supplier.id}/payments', data={
             'purchase_id': str(purchase.id),
             'payment_date': date.today().isoformat(),
-            'amount': '350',
+            'amount': '600',
             'payment_method': 'BANK',
-            'reference_number': 'PAY-350'
+            'reference_number': 'PAY-600'
         }, follow_redirects=True)
+        self.assertEqual(full.status_code, 200)
+        db.session.refresh(purchase)
+        self.assertEqual(purchase.payment_status, 'PAID')
+
         payments = SupplierPayment.query.filter_by(purchase_id=purchase.id).all()
         self.assertEqual(len(payments), 2)
         paid = sum(float(p.amount) for p in payments)
-        self.assertEqual(float(purchase.total_amount) - paid, 250)
+        self.assertEqual(float(purchase.total_amount) - paid, 0)
+        self.assertEqual(Product.query.get(self.prod_id).current_stock, stock_before)
+        self.assertEqual(Expense.query.count(), 0)
+
+        overpayment = self.client.post(f'/suppliers/{supplier.id}/payments', data={
+            'purchase_id': str(purchase.id),
+            'amount': '0.01',
+            'payment_method': 'BANK'
+        }, follow_redirects=True)
+        self.assertIn(b'Payment exceeds the purchase order outstanding balance.', overpayment.data)
+        self.assertEqual(SupplierPayment.query.filter_by(purchase_id=purchase.id).count(), 2)
+        overview = self.client.get('/supplier-payments')
+        self.assertIn(b'PAY-400', overview.data)
+        self.assertIn(b'PAY-600', overview.data)
+        self.assertIn(b'PAID', overview.data)
+        dashboard = self.client.get('/dashboard')
+        self.assertEqual(dashboard.status_code, 200)
+        self.assertIn(b'$1000.00', dashboard.data)
+        self.assertIn(b'$0.00 outstanding', dashboard.data)
+
+    def test_supplier_invoice_partial_and_full_payments_update_status(self):
+        supplier = Supplier(name='Invoice Supplier', company_name='Invoice Co', phone='555-3344', is_active=True)
+        purchase = Purchase(
+            supplier=supplier,
+            invoice_number='PO-INVOICE-1',
+            purchase_date=date.today(),
+            total_amount=120,
+            payment_status='UNPAID',
+            status='ORDERED',
+            created_by=self.owner.id
+        )
+        db.session.add(purchase)
+        db.session.flush()
+        invoice = SupplierInvoice(
+            invoice_number='INV-PAY-1',
+            supplier=supplier,
+            purchase=purchase,
+            invoice_date=date.today(),
+            total_amount=120,
+            status='UNPAID',
+            created_by=self.owner.id
+        )
+        db.session.add(invoice)
+        db.session.commit()
+        stock_before = Product.query.get(self.prod_id).current_stock
+
+        self.login_as('owner_user')
+        for amount, expected_status in [('50', 'PARTIALLY PAID'), ('70', 'PAID')]:
+            response = self.client.post(
+                f'/suppliers/{supplier.id}/payments',
+                data={
+                    'supplier_invoice_id': str(invoice.id),
+                    'amount': amount,
+                    'payment_method': 'CHEQUE',
+                    'reference_number': f'INV-{amount}'
+                },
+                follow_redirects=True
+            )
+            self.assertEqual(response.status_code, 200)
+            db.session.refresh(invoice)
+            db.session.refresh(purchase)
+            self.assertEqual(invoice.status, expected_status)
+            self.assertEqual(purchase.payment_status, expected_status)
+
+        self.assertEqual(SupplierPayment.query.filter_by(supplier_invoice_id=invoice.id).count(), 2)
+        self.assertEqual(Product.query.get(self.prod_id).current_stock, stock_before)
+        self.assertEqual(Expense.query.count(), 0)
+        overview = self.client.get('/supplier-payments')
+        self.assertIn(b'$120.00', overview.data)
+        self.assertIn(b'PO-INVOICE-1', overview.data)
+        dashboard = self.client.get('/dashboard')
+        self.assertIn(b'$0.00 outstanding', dashboard.data)
 
     def test_owner_adjusted_approval_and_duplicate_protection(self):
         supplier = Supplier(name='Supplier Contact', company_name='Test Supplier', phone='555-0000', is_active=True)

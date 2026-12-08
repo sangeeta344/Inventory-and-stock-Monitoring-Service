@@ -206,6 +206,12 @@
                 </a>
             </li>
             <li class="sidebar-item">
+                <a href="{{ url_for('procurement.supplier_payments_index') }}" class="sidebar-link {% if request.endpoint in ['procurement.supplier_payments_index', 'procurement.supplier_payment_new', 'procurement.supplier_payments'] %}active{% endif %}">
+                    <i class="bi bi-credit-card"></i>
+                    <span>Supplier Payments</span>
+                </a>
+            </li>
+            <li class="sidebar-item">
                 <a href="{{ url_for('expenses.index') }}" class="sidebar-link {% if request.endpoint == 'expenses.index' %}active{% endif %}">
                     <i class="bi bi-wallet2"></i>
                     <span>Operating Expenses</span>

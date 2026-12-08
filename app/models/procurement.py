@@ -39,7 +39,7 @@ class SupplierInvoice(db.Model):
     invoice_date = db.Column(db.Date, nullable=False, default=date.today)
     due_date = db.Column(db.Date, nullable=True)
     total_amount = db.Column(db.Numeric(12, 2), nullable=False)
-    status = db.Column(db.String(20), nullable=False, default='PENDING', index=True)
+    status = db.Column(db.String(20), nullable=False, default='UNPAID', index=True)
     created_by = db.Column(db.Integer, db.ForeignKey('users.id'), nullable=False)
     created_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
     purchase = db.relationship('Purchase', backref='supplier_invoices')

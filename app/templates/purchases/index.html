@@ -50,10 +50,10 @@
                     <td class="text-center">
                         {% if p.payment_status == 'PAID' %}
                             <span class="badge bg-success-subtle text-success">PAID</span>
-                        {% elif p.payment_status == 'PARTIAL' %}
-                            <span class="badge bg-warning-subtle text-warning-emphasis">PARTIAL</span>
+                        {% elif p.payment_status in ['PARTIAL', 'PARTIALLY PAID'] %}
+                            <span class="badge bg-warning-subtle text-warning-emphasis">PARTIALLY PAID</span>
                         {% else %}
-                            <span class="badge bg-danger-subtle text-danger">PENDING</span>
+                            <span class="badge bg-danger-subtle text-danger">{{ p.payment_status }}</span>
                         {% endif %}
                     </td>
                     <td class="text-center">

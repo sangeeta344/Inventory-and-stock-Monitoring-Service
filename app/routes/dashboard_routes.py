@@ -1,9 +1,10 @@
 from flask import Blueprint, render_template, redirect, url_for, jsonify, request, flash
 from flask_login import login_required, current_user
-from app.models import db, Notification, Purchase, StockRequirement, GoodsReceivingReport, SupplierPayment, Product
+from app.models import db, Notification, Purchase, StockRequirement, GoodsReceivingReport, Product
 from app.services.auth_service import role_required, log_audit
 from app.services.analytics_service import AnalyticsService
 from app.services.inventory_service import InventoryService
+from app.services.procurement_service import ProcurementService
 
 dashboard_bp = Blueprint('dashboard', __name__)
 
@@ -33,7 +34,7 @@ def index():
     pending_approvals = Purchase.query.filter_by(status='PENDING_APPROVAL').count()
     pending_requirements = StockRequirement.query.filter_by(status='PENDING').count()
     pending_receiving = GoodsReceivingReport.query.filter(GoodsReceivingReport.status.in_(['SUBMITTED', 'UNDER_REVIEW', 'CORRECTION_REQUIRED'])).count()
-    payment_count = SupplierPayment.query.count()
+    payment_overview = ProcurementService.supplier_payment_overview()
 
     return render_template(
         'dashboard/index.html',
@@ -44,7 +45,7 @@ def index():
         pending_approvals=pending_approvals,
         pending_requirements=pending_requirements,
         pending_receiving=pending_receiving,
-        payment_count=payment_count
+        payment_overview=payment_overview
     )
 
 @dashboard_bp.route('/api/dashboard/charts')
