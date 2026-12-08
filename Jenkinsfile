@@ -7,6 +7,10 @@ pipeline {
         disableConcurrentBuilds()
     }
 
+    environment {
+        PYTHON = 'C:\\Users\\sangmesh\\AppData\\Local\\Programs\\Python\\Python313\\python.exe'
+    }
+
     stages {
 
         stage('Checkout') {
@@ -17,14 +21,14 @@ pipeline {
 
         stage('Check Python') {
             steps {
-                bat 'python --version'
-                bat 'python -m pip --version'
+                bat '"%PYTHON%" --version'
+                bat '"%PYTHON%" -m pip --version'
             }
         }
 
         stage('Create Virtual Environment') {
             steps {
-                bat 'python -m venv .venv'
+                bat '"%PYTHON%" -m venv .venv'
             }
         }
 
