@@ -15,6 +15,12 @@ pipeline {
     timestamps()
   }
 
+  parameters {
+    booleanParam(name: 'PUSH_TO_REGISTRY', defaultValue: false, description: 'Push Docker images to container registry (requires container-registry-creds)')
+    booleanParam(name: 'DEPLOY_STAGING', defaultValue: true, description: 'Deploy to local/staging Kubernetes (requires kubeconfig-staging)')
+    booleanParam(name: 'DEPLOY_PRODUCTION', defaultValue: false, description: 'Deploy to cloud production Kubernetes (requires kubeconfig-prod)')
+  }
+
   stages {
     stage('Checkout') {
       steps {
@@ -87,6 +93,9 @@ pipeline {
     }
 
     stage('Push Images to Registry') {
+      when {
+        expression { return params.PUSH_TO_REGISTRY }
+      }
       steps {
         withCredentials([usernamePassword(credentialsId: 'container-registry-creds', usernameVariable: 'REG_USER', passwordVariable: 'REG_PASS')]) {
           sh 'echo "$REG_PASS" | docker login ghcr.io -u "$REG_USER" --password-stdin'
@@ -98,6 +107,9 @@ pipeline {
     }
 
     stage('Deploy to Staging (Local/Test K8s)') {
+      when {
+        expression { return params.DEPLOY_STAGING }
+      }
       steps {
         withCredentials([file(credentialsId: 'kubeconfig-staging', variable: 'KUBECONFIG')]) {
           sh "kubectl apply -k k8s/overlays/local"
@@ -105,13 +117,18 @@ pipeline {
           sh "kubectl -n ${K8S_NAMESPACE} set image deployment/store-website store-website=${STORE_IMAGE}"
           sh "kubectl -n ${K8S_NAMESPACE} set image deployment/owner-website owner-website=${OWNER_IMAGE}"
           sh "kubectl -n ${K8S_NAMESPACE} rollout status deployment/supermarket-backend --timeout=120s"
+          sh "kubectl -n ${K8S_NAMESPACE} rollout status deployment/store-website --timeout=120s"
+          sh "kubectl -n ${K8S_NAMESPACE} rollout status deployment/owner-website --timeout=120s"
         }
       }
     }
 
     stage('Deploy to Production K8s') {
       when {
-        branch 'main'
+        allOf {
+          branch 'main'
+          expression { return params.DEPLOY_PRODUCTION }
+        }
       }
       steps {
         input message: 'Approve Production Kubernetes Deployment?'
