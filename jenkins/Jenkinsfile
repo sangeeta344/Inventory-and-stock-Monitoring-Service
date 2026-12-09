@@ -42,7 +42,7 @@ pipeline {
           steps {
             dir('backend') {
               sh 'node --check src/server.js && node --check src/app.js'
-              sh 'npx prisma validate'
+              sh 'DATABASE_URL=mysql://ci:ci@localhost:3306/smart_supermarket npx prisma validate'
               sh 'npm test'
             }
           }
