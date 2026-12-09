@@ -29,6 +29,7 @@ ENV/
 *.swo
 
 # OS generated files
+node_modules/
 Thumbs.db
 ehthumbs.db
 Desktop.ini
