@@ -10,7 +10,7 @@ WORKDIR /app
 # Copy dependency specifications and install Python packages
 COPY requirements.txt .
 RUN pip install --no-cache-dir --upgrade pip && \
-    pip install --no-cache-dir -r requirements.txt gunicorn>=23.0.0
+    pip install --no-cache-dir -r requirements.txt "gunicorn>=23.0.0"
 
 # Copy project source code
 COPY . .
