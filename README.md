@@ -72,7 +72,39 @@ A full-stack, AI-powered **Smart Supermarket Management System** built with **tw
 
 ---
 
-## Running Tests & CI/CD
+## Running on Kubernetes (Docker Desktop)
+
+1. Enable **Kubernetes** in **Docker Desktop → Settings → Kubernetes → Enable Kubernetes**.
+2. Create the `smart-supermarket` namespace and `supermarket-secrets` (see `k8s/base/secret.example.yaml`):
+   ```powershell
+   kubectl apply -f k8s/base/namespace.yaml
+   kubectl -n smart-supermarket create secret generic supermarket-secrets `
+     --from-literal=MYSQL_USER=supermarket_user `
+     --from-literal=MYSQL_PASSWORD=YOUR_STRONG_DB_PASSWORD `
+     --from-literal=MYSQL_ROOT_PASSWORD=YOUR_STRONG_ROOT_PASSWORD `
+     --from-literal=DATABASE_URL="mysql://supermarket_user:YOUR_STRONG_DB_PASSWORD@mysql-0.mysql:3306/smart_supermarket" `
+     --from-literal=JWT_SECRET=YOUR_64_CHAR_RANDOM_SECRET `
+     --from-literal=GEMINI_API_KEY=YOUR_GEMINI_API_KEY
+   ```
+3. Deploy the local overlay and push the Prisma schema once `mysql-0` and `supermarket-backend` are running:
+   ```powershell
+   kubectl apply -k k8s/overlays/local
+   kubectl -n smart-supermarket get pods
+   $pod = kubectl -n smart-supermarket get pod -l app=supermarket-backend -o jsonpath="{.items[0].metadata.name}"
+   kubectl -n smart-supermarket exec $pod -- npx prisma db push --skip-generate
+   ```
+4. Forward ports to access the Kubernetes services locally on Windows:
+   ```powershell
+   kubectl -n smart-supermarket port-forward svc/store-website 8073:80
+   kubectl -n smart-supermarket port-forward svc/owner-website 8074:80
+   kubectl -n smart-supermarket port-forward svc/supermarket-backend 8050:5000
+   ```
+
+---
+
+## Running Tests & Jenkins CI/CD
+
+Run all tests locally:
 
 ```powershell
 cd backend && npm test
@@ -80,7 +112,11 @@ cd ..\owner-website && npm test && npm run build
 cd ..\store-website && npm test && npm run build
 ```
 
-For Jenkins CI/CD setup, see [docs/JENKINS_CICD_GUIDE.md](docs/JENKINS_CICD_GUIDE.md).
+### Jenkins Pipeline (`jenkins/Jenkinsfile`)
+
+- **Stages:** `Checkout` → `Install Dependencies` → `Validate & Test` (23 backend tests, `prisma validate`, store & owner tests + Vite builds) → `Build Docker Images` → `Vulnerability Scan` → optional `Push Images to Registry` (`PUSH_TO_REGISTRY`) → `Deploy to Staging (Local/Test K8s)` (`DEPLOY_STAGING`, enabled by default) → optional `Deploy to Production K8s` (`DEPLOY_PRODUCTION`).
+- **Docker Desktop Kubernetes credential (`kubeconfig-staging`):** Export a kubeconfig using `host.docker.internal` and `--tls-server-name=kubernetes`, then upload it in Jenkins (`Manage Jenkins → Credentials`) as a **Secret file** with ID `kubeconfig-staging`.
+- For full Jenkins container setup (Docker socket access, Node.js, and `kubectl`), see [docs/JENKINS_CICD_GUIDE.md](docs/JENKINS_CICD_GUIDE.md).
 
 ---
 
